@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>TikTok 下载</title>
+<link rel="stylesheet" href="../kit/ui/kit.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="kit">
+<header class="kit-header">
+  <div class="kit-brand">
+    <img src="../icon.png" alt="">
+    <div>
+      <h1 data-kit-text="title">TikTok 下载</h1>
+      <p><span data-kit-text="version"></span> · 视频 / 图文 / 主页 / 直播录制</p>
+    </div>
+  </div>
+  <nav class="kit-tabs">
+    <button class="kit-tab active" data-view="parse">解析下载</button>
+    <button class="kit-tab" data-view="jobs">任务 <span class="kit-count kit-hidden" id="job-count"></span></button>
+    <button class="kit-tab" data-view="history">历史</button>
+    <button class="kit-tab" data-view="settings">设置</button>
+  </nav>
+  <div class="kit-header-actions">
+    <span class="kit-badge" id="whoami" title="">登录状态读取中…</span>
+    <button class="kit-btn sm ghost" id="btn-web" title="用插件的会话打开 TikTok 网页：遇到安全验证时在里面完成">打开 TikTok 网页</button>
+    <button class="kit-btn sm ghost" data-kit="open-dir">打开下载目录</button>
+  </div>
+</header>
+
+<main class="kit-main">
+  <section class="kit-view active" id="view-parse">
+    <div class="kit-stack">
+      <div class="kit-card">
+        <div class="kit-card-body kit-hero">
+          <textarea id="input" class="kit-textarea" rows="3" spellcheck="false"
+            placeholder="粘贴 TikTok 作品、图文、主页或直播间链接，可以一次粘贴多条（每行一个），也可以直接粘贴分享文案或输入 @用户名。&#10;支持：作品 /video/、图文 /photo/、vm.tiktok.com / vt.tiktok.com 短链、主页 @用户名、直播间 @用户名/live"></textarea>
+          <div class="kit-row">
+            <button class="kit-btn primary" id="btn-parse">解析</button>
+            <button class="kit-btn" id="btn-paste">粘贴剪贴板</button>
+            <button class="kit-btn kit-hidden" id="btn-stop">停止</button>
+            <button class="kit-btn ghost" id="btn-clear">清空结果</button>
+            <span class="kit-spacer"></span>
+            <span class="kit-muted" id="parse-status"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="kit-banner info kit-hidden" id="clip-banner">
+        <span class="kit-grow" id="clip-text"></span>
+        <button class="kit-btn sm primary" id="clip-parse">解析</button>
+        <button class="kit-btn sm ghost" id="clip-ignore">忽略</button>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-body">
+          <div class="options">
+            <label class="opt" title="首选上限：作品没有这一档时自动选更低一档里最好的">画质
+              <select class="kit-select" data-setting="quality">
+                <option value="best">最高画质</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+                <option value="540">540p</option>
+              </select>
+            </label>
+            <label class="opt" title="TikTok 的部分高画质只有 H.265（HEVC）编码，老播放器或剪辑软件可能打不开">编码
+              <select class="kit-select" data-setting="codec">
+                <option value="h264">兼容优先（H.264）</option>
+                <option value="any">画质优先（允许 H.265）</option>
+              </select>
+            </label>
+            <span class="opt-sep"></span>
+            <label class="kit-check"><input type="checkbox" data-setting="saveCover"> 封面</label>
+            <label class="kit-check"><input type="checkbox" data-setting="saveText"> 文案 txt</label>
+            <label class="kit-check" title="图文作品总是保存背景音乐"><input type="checkbox" data-setting="saveMusic"> 视频配乐</label>
+          </div>
+          <hr class="kit-divider">
+          <div id="account"></div>
+          <div class="kit-muted small login-tip kit-hidden" id="login-tip">
+            登录窗口里用第三方账号（Google 等）登不上时：在自己的浏览器里登录 TikTok，用 cookies.txt 导出扩展导出 tiktok.com 的 Cookie，再点「导入 cookies.txt」。
+          </div>
+        </div>
+      </div>
+
+      <div id="errors"></div>
+      <div id="results" class="kit-stack"></div>
+
+      <div class="kit-empty" id="parse-empty">
+        <div class="kit-empty-icon">🎵</div>
+        <div class="kit-empty-title">粘贴链接后点「解析」</div>
+        <div class="support-list">
+          <span class="kit-chip">作品 /video/</span>
+          <span class="kit-chip">图文 /photo/</span>
+          <span class="kit-chip">分享短链 vm / vt</span>
+          <span class="kit-chip">主页 @用户名</span>
+          <span class="kit-chip">直播间 /live</span>
+          <span class="kit-chip">作品 id</span>
+        </div>
+        <div class="kit-muted">公开作品不用登录。TikTok 在部分地区要通过代理访问：在「设置 → 代理」里填写；遇到安全验证时点右上角「打开 TikTok 网页」自己完成验证。</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="kit-view" id="view-jobs">
+    <div class="kit-stack">
+      <div class="kit-card kit-hidden" id="leftovers-card">
+        <div class="kit-card-header">
+          <h3>没整理完的直播录制</h3>
+          <span class="kit-sub">上次录制时客户端异常退出留下的片段，可以合并成 mp4</span>
+        </div>
+        <div class="kit-card-body flush" id="leftovers"></div>
+      </div>
+      <div class="kit-card">
+        <div class="kit-card-header">
+          <h3>下载任务</h3>
+          <span class="kit-sub">作品走客户端下载中心；直播边录边存，点「停止录制」后合并成 mp4</span>
+          <span class="kit-spacer"></span>
+          <button class="kit-btn sm ghost" id="btn-clear-jobs">清除已结束</button>
+        </div>
+        <div class="kit-card-body flush" id="jobs"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="kit-view" id="view-history">
+    <div class="kit-card">
+      <div class="kit-card-body flush" id="history"></div>
+    </div>
+  </section>
+
+  <section class="kit-view" id="view-settings">
+    <div class="kit-stack">
+      <div class="kit-card">
+        <div class="kit-card-header"><h3>保存位置</h3></div>
+        <div class="kit-card-body kit-stack">
+          <div class="kit-row nowrap">
+            <input class="kit-input kit-grow" readonly data-setting="downloadDir" placeholder="默认：客户端为插件分配的下载目录">
+            <button class="kit-btn" data-pick-dir="downloadDir">选择…</button>
+            <button class="kit-btn ghost" id="btn-reset-dir">恢复默认</button>
+          </div>
+          <div class="kit-muted small">当前保存到：<span data-kit-text="download-dir"></span></div>
+          <div class="kit-row">
+            <label class="kit-check"><input type="checkbox" data-setting="folderByAuthor"> 按作者建子文件夹</label>
+            <label class="kit-check"><input type="checkbox" data-setting="skipDownloaded"> 跳过已经下载过的作品</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><h3>下载与解析</h3></div>
+        <div class="kit-card-body">
+          <div class="kit-form">
+            <div class="kit-field">
+              <label>文件命名</label>
+              <select class="kit-select" data-setting="nameStyle">
+                <option value="title">标题_作品id</option>
+                <option value="date-title">发布日期_标题_作品id</option>
+                <option value="author-title">作者_标题_作品id</option>
+                <option value="id">只用作品id</option>
+              </select>
+              <span class="kit-hint">图文作品用这个名字建文件夹，里面按 01、02… 存图片</span>
+            </div>
+            <div class="kit-field">
+              <label>同时下载数</label>
+              <input class="kit-input" type="number" min="1" max="5" data-setting="concurrency">
+              <span class="kit-hint">1–5</span>
+            </div>
+            <div class="kit-field">
+              <label>主页最多读取作品数</label>
+              <input class="kit-input" type="number" min="10" max="5000" step="10" data-setting="maxProfileVideos">
+              <span class="kit-hint">「加载全部」的上限，从最新的开始</span>
+            </div>
+            <div class="kit-field">
+              <label>代理</label>
+              <input class="kit-input" data-setting="proxy" id="opt-proxy" spellcheck="false" placeholder="跟随系统代理">
+              <span class="kit-hint" id="proxy-hint">如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空跟随系统代理</span>
+            </div>
+          </div>
+          <div class="kit-row" style="margin-top: 14px">
+            <label class="kit-check"><input type="checkbox" data-setting="watchClipboard"> 切回窗口时识别剪贴板里的 TikTok 链接</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><h3>直播录制</h3><span class="kit-sub">用 FFmpeg 原样录制直播流；代理只支持 http:// 开头的地址</span></div>
+        <div class="kit-card-body">
+          <div class="kit-form">
+            <div class="kit-field">
+              <label>录制画质</label>
+              <select class="kit-select" data-setting="liveQuality">
+                <option value="origin">原画</option>
+                <option value="uhd">蓝光</option>
+                <option value="hd">超清</option>
+                <option value="sd">高清</option>
+                <option value="ld">标清</option>
+                <option value="ao">只录声音</option>
+              </select>
+              <span class="kit-hint">直播间没有这一档时自动选最接近的</span>
+            </div>
+            <div class="kit-field">
+              <label>按时长分段（分钟）</label>
+              <input class="kit-input" type="number" min="0" max="720" data-setting="liveSplitMinutes">
+              <span class="kit-hint">0 表示不分段，录完合并成一个 mp4</span>
+            </div>
+          </div>
+          <div class="kit-row" style="margin-top: 14px">
+            <label class="kit-check"><input type="checkbox" data-setting="liveKeepParts"> 合并后保留原始 .ts 片段</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><h3>组件</h3><span class="kit-sub">从客户端的组件市场安装：FFmpeg 用来录制直播（下载作品不需要）</span></div>
+        <div class="kit-card-body" id="tools"></div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><h3>说明</h3></div>
+        <div class="kit-card-body kit-muted about">
+          <p>数据来自 TikTok 网页本身：插件在隐藏窗口里打开官方网页、读取页面自带的数据，不用第三方解析接口，也不计算接口签名。私密作品、好友可见作品需要登录账号本身有观看权限；遇到安全验证只提示你自己完成，插件不做任何绕过。</p>
+          <p>登录信息只保存在本插件自己的会话里；用保持器账号时只在内存里临时使用，不会改动保持器里的账号。</p>
+          <p>解析和录制做法移植自「TikTok 下载器」（111330.com，MIT 许可）。第三方组件 FFmpeg（LGPL / GPL）由组件市场单独下载，插件以独立程序的方式调用。</p>
+          <p>下载的内容仅供个人学习与备份，请尊重创作者版权，不要二次传播或用于商业用途。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="kit-footer">
+  <span>保存到：</span><span class="kit-ellipsis footer-dir" data-kit-text="download-dir"></span>
+  <span class="kit-spacer"></span>
+  <span>仅供个人学习与备份</span>
+</footer>
+
+<script src="../kit/ui/kit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

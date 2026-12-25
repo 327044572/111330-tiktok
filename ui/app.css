@@ -1,0 +1,72 @@
+/* TikTok 下载：只补充布局，颜色、字体、圆角都沿用底座变量 */
+
+.small { font-size: 12px; }
+
+#input { min-height: 74px; resize: vertical; }
+
+.options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.options .opt { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.options .opt .kit-select { min-width: 132px; }
+.options .opt-sep { width: 1px; height: 22px; background: var(--border-color); }
+#account { margin-top: 2px; }
+#account .kit-muted { font-size: 12px; margin-top: 6px; }
+.login-tip { margin-top: 8px; line-height: 1.7; }
+.login-hint { margin-top: 6px; font-size: 12px; }
+
+.support-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0 12px; }
+.support-list .kit-chip { cursor: default; }
+
+.error-list { margin: 6px 0 0; padding-left: 18px; }
+.error-list li { line-height: 1.7; overflow-wrap: anywhere; }
+.skip-list { margin: 0 0 8px; padding-left: 18px; max-width: 520px; }
+.skip-list li { line-height: 1.8; }
+
+/* 解析结果 */
+.source-head { gap: 14px; align-items: center; }
+.source-cover {
+  width: 60px; height: 80px; flex: none; border-radius: var(--radius-md); object-fit: cover;
+  background: var(--bg-subtle); border: 1px solid var(--border-color);
+}
+.source-cover.round { width: 64px; height: 64px; border-radius: 50%; }
+.source-cover.placeholder { display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--text-secondary); }
+.source-meta { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.source-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-title .kit-badge { vertical-align: 1px; }
+.source-sub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-note { margin: 12px 16px 0; }
+.source-body { padding-bottom: 10px; }
+.source-tools .count { font-variant-numeric: tabular-nums; }
+.source-tools .profile-progress { font-size: 12px; font-variant-numeric: tabular-nums; }
+.kit-row.nowrap { flex-wrap: nowrap; flex: none; }
+.live-note { font-variant-numeric: tabular-nums; }
+
+.items-wrap { max-height: 520px; overflow: auto; border-top: 1px solid var(--border-color); }
+.items { width: 100%; table-layout: fixed; }
+.items td { padding-top: 6px; padding-bottom: 6px; vertical-align: middle; }
+.items tr { cursor: pointer; }
+.items tr:hover td { background: var(--bg-hover); }
+.items .col-check { width: 40px; text-align: center; }
+.items .col-check input { accent-color: var(--brand-primary); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.items .col-index { width: 46px; font-variant-numeric: tabular-nums; }
+.items .col-thumb { width: 54px; }
+.items .thumb {
+  display: block; width: 36px; height: 48px; border-radius: var(--radius-sm, 4px); object-fit: cover;
+  background: var(--bg-subtle); border: 1px solid var(--border-color);
+}
+.items .col-badges { width: 150px; text-align: right; white-space: nowrap; }
+.items .col-badges .kit-badge + .kit-badge { margin-left: 4px; }
+.items .col-duration { width: 70px; font-variant-numeric: tabular-nums; }
+.items .item-title { font-weight: 600; }
+.items .item-sub { font-size: 12px; margin-top: 2px; }
+
+/* 任务页：未合并的直播分段 */
+.leftovers { width: 100%; table-layout: fixed; }
+.leftovers .col-size { width: 160px; font-variant-numeric: tabular-nums; }
+.leftovers .col-act { width: 120px; text-align: right; }
+
+/* 设置页 */
+.kit-hint.bad { color: var(--danger); }
+.about p { margin: 0 0 8px; line-height: 1.7; }
+.about p:last-child { margin-bottom: 0; }
+
+.footer-dir { max-width: 520px; }

@@ -1,0 +1,17 @@
+{
+  "id": "com.111330.tiktok",
+  "name": "TikTok 下载",
+  "version": "1.0.4",
+  "description": "TikTok 视频下载：支持单个视频、图文（逐张保存）、分享短链和用户主页批量下载；可选画质与编码，可同时保存封面、文案和背景音乐；支持直播间录制（断线自动重连、可分段）。公开作品免登录，也可插件内登录、导入 cookies.txt 或使用保持器账号；可单独设置代理。直播录制由组件市场的 FFmpeg 完成。",
+  "author": "111330.com",
+  "homepage": "https://111330.com",
+  "icon": "icon.png",
+  "standalone": true,
+  "main": "main.js",
+  "minAppVersion": "2.13.0",
+  "permissions": [
+    "downloads:read",
+    "accounts:read",
+    "cookies:read"
+  ]
+}
