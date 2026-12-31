@@ -14,9 +14,12 @@
     recordings: [],
     lastClip: '',
     ignoredClip: '',
+    lastWebLinks: [],
+    lastWebText: '',
     jobs: null,
     history: null,
-    settingsCtl: null
+    settingsCtl: null,
+    showView: null
   };
 
   // ---------------- 小工具 ----------------
@@ -135,6 +138,69 @@
 
   function openWeb(url, button) {
     return busy(button || null, () => invoke('web.open', { url: url || '' }));
+  }
+
+  /** 把内置浏览器提取到的链接填入输入框（自动去重，不覆盖已有未解析链接） */
+  function fillExtractedLinks(links, replace) {
+    const list = Array.isArray(links) ? links.filter(Boolean) : [];
+    if (!list.length) return 0;
+    const input = $('#input');
+    const prev = replace ? [] : String(input.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const merged = Array.from(new Set(prev.concat(list)));
+    input.value = merged.join('\n');
+    return list.length;
+  }
+
+  function showWebExtractBanner(data) {
+    const links = Array.isArray(data && data.links) ? data.links : [];
+    state.lastWebLinks = links;
+    state.lastWebText = links.join('\n');
+    const banner = $('#web-extract-banner');
+    if (!links.length) {
+      banner.classList.add('kit-hidden');
+      return;
+    }
+    const label = data && data.copied ? '已从 TikTok 浏览页提取并复制' : '已从 TikTok 浏览页提取';
+    $('#web-extract-text').textContent = `${label} ${links.length} 条去重视频/图文链接（可直接粘贴，或点右侧「填入批量下载」）`;
+    banner.classList.remove('kit-hidden');
+  }
+
+  async function extractFromWeb(button) {
+    const status = await invoke('web.status');
+    if (!status || !status.open) {
+      await openWeb('', button);
+      toast('已打开 TikTok 内置浏览页：打开搜索/主页/推荐页后，点击右下角「批量提取并复制本页视频链接」或再次点此按钮即可提取', 'ok', 4200);
+      return;
+    }
+    const res = await busy(button || null, () => invoke('web.extract', { mode: 'copy' }));
+    if (!res) return;
+    if (!res.open) {
+      await openWeb('', button);
+      return;
+    }
+    if (!res.count) {
+      toast('当前 TikTok 浏览页未检测到视频/图文链接，请先进入搜索页、主页或推荐页并下滑加载后再试', 'warn', 3800);
+      return;
+    }
+    showWebExtractBanner(res);
+    toast(`已提取并复制 ${res.count} 条视频链接到剪贴板`, 'ok');
+  }
+
+  /** 下载任务失败时把真实原因同步呈现在「解析下载」页（#473） */
+  function renderJobFailure(job) {
+    if (!job || job.state !== 'error' || !job.error) return;
+    const box = $('#errors');
+    const isVerifyOr403 = /403|验证|失效|拒绝/.test(String(job.error));
+    const banner = h('div', { class: 'kit-banner danger job-fail-banner' },
+      h('div', { class: 'kit-grow' },
+        h('strong', null, `下载失败：${shortText(job.title || 'TikTok 作品', 50)}`),
+        h('div', { class: 'login-hint' }, job.error)),
+      h('button', { class: 'kit-btn sm', onClick: () => { if (state.showView) state.showView('jobs'); } }, '查看任务'),
+      isVerifyOr403 ? h('button', { class: 'kit-btn sm primary', onClick: (e) => openWeb('', e.currentTarget) }, '打开 TikTok 网页') : null,
+      h('button', { class: 'kit-btn sm ghost', onClick: () => banner.remove() }, '关闭'));
+    const prev = box.querySelector('.job-fail-banner');
+    if (prev) prev.remove();
+    box.prepend(banner);
   }
 
   function renderErrors(errors) {
@@ -572,7 +638,7 @@
 
   async function main() {
     await Kit.init();
-    Kit.tabs(document, (view) => {
+    state.showView = Kit.tabs(document, (view) => {
       if (view === 'history' && state.history) state.history.refresh().catch(() => {});
       if (view === 'settings') validateSoon();
       if (view === 'jobs') refreshLeftovers();
@@ -592,12 +658,22 @@
     on('profile-progress', (p) => showProfileProgress(p));
     on('job', (job) => {
       if (job && job.state === 'done') refreshMarksSoon();
+      if (job && job.state === 'error') renderJobFailure(job);
       const liveKey = job && job.meta && String(job.meta.key || '').startsWith('tiktok-live:');
       if (liveKey && ['done', 'error', 'canceled'].includes(job.state)) refreshLeftovers();
     });
     on('live', (p) => {
       state.recordings = (p && p.recordings) || [];
       refreshLiveCards();
+    });
+    on('web-links-extracted', (data) => {
+      if (!data || !data.count) return;
+      showWebExtractBanner(data);
+      if (data.mode === 'fill') {
+        fillExtractedLinks(data.links, false);
+        if (state.showView) state.showView('parse');
+        toast(`已复制并填入 ${data.count} 条视频链接到批量框，点击「解析」即可下载`, 'ok', 3600);
+      }
     });
     on('web-closed', () => toast('TikTok 网页已关闭，可以重新解析了', 'ok'));
 
@@ -639,6 +715,26 @@
       setStatus('');
     });
     $('#btn-web').addEventListener('click', (e) => openWeb('', e.currentTarget));
+    $('#btn-web-extract').addEventListener('click', (e) => extractFromWeb(e.currentTarget));
+    $('#web-extract-fill').addEventListener('click', () => {
+      const n = fillExtractedLinks(state.lastWebLinks, false);
+      if (n) toast(`已将 ${n} 条链接填入批量解析框`, 'ok');
+    });
+    $('#web-extract-parse').addEventListener('click', () => {
+      const n = fillExtractedLinks(state.lastWebLinks, true);
+      $('#web-extract-banner').classList.add('kit-hidden');
+      if (n) parse();
+    });
+    $('#web-extract-copy').addEventListener('click', async () => {
+      if (!state.lastWebText) return;
+      try {
+        await invoke('kit:clipboard.write', { text: state.lastWebText });
+        toast(`已重新复制 ${state.lastWebLinks.length} 条链接`, 'ok');
+      } catch (err) {
+        handleError(err);
+      }
+    });
+    $('#web-extract-close').addEventListener('click', () => $('#web-extract-banner').classList.add('kit-hidden'));
     $('#btn-clear-jobs').addEventListener('click', () => busy(null, () => state.jobs.clearFinished()));
     $('#btn-reset-dir').addEventListener('click', () => busy(null, () => state.settingsCtl.save({ downloadDir: '' })));
     $('#clip-parse').addEventListener('click', () => {

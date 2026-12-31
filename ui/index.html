@@ -24,7 +24,7 @@
   </nav>
   <div class="kit-header-actions">
     <span class="kit-badge" id="whoami" title="">登录状态读取中…</span>
-    <button class="kit-btn sm ghost" id="btn-web" title="用插件的会话打开 TikTok 网页：遇到安全验证时在里面完成">打开 TikTok 网页</button>
+    <button class="kit-btn sm ghost" id="btn-web" title="用插件的会话打开 TikTok 网页：浏览搜索/主页/推荐页并一键批量提取视频链接，或完成安全验证">打开 TikTok 网页</button>
     <button class="kit-btn sm ghost" data-kit="open-dir">打开下载目录</button>
   </div>
 </header>
@@ -39,12 +39,21 @@
           <div class="kit-row">
             <button class="kit-btn primary" id="btn-parse">解析</button>
             <button class="kit-btn" id="btn-paste">粘贴剪贴板</button>
+            <button class="kit-btn" id="btn-web-extract" title="在内置 TikTok 浏览页中一键提取并复制当前页全部视频/图文链接">批量提取并复制本页视频链接</button>
             <button class="kit-btn kit-hidden" id="btn-stop">停止</button>
             <button class="kit-btn ghost" id="btn-clear">清空结果</button>
             <span class="kit-spacer"></span>
             <span class="kit-muted" id="parse-status"></span>
           </div>
         </div>
+      </div>
+
+      <div class="kit-banner info kit-hidden" id="web-extract-banner">
+        <span class="kit-grow" id="web-extract-text"></span>
+        <button class="kit-btn sm primary" id="web-extract-fill">填入批量下载</button>
+        <button class="kit-btn sm" id="web-extract-parse">填入并解析</button>
+        <button class="kit-btn sm ghost" id="web-extract-copy">重新复制</button>
+        <button class="kit-btn sm ghost" id="web-extract-close">关闭</button>
       </div>
 
       <div class="kit-banner info kit-hidden" id="clip-banner">

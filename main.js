@@ -131,7 +131,9 @@ const state = {
   proxied: new Map(),
   parseAbort: null,
   profileAbort: null,
-  webWin: null
+  webWin: null,
+  webTimer: null,
+  webExtracting: false
 };
 
 function prefs(app) {
@@ -286,7 +288,7 @@ async function cookieFor(app, url) {
   const sess = await pageSession(app);
   const ses = electron.session.fromPartition(sess.partition);
   const base = testWebBase();
-  const map = new Map();
+  const collected = [];
   for (const u of base ? [`${base}/`, COOKIE_URL] : [COOKIE_URL]) {
     let list = [];
     try {
@@ -294,9 +296,9 @@ async function cookieFor(app, url) {
     } catch (e) {
       list = [];
     }
-    for (const c of list || []) if (c && c.name && !map.has(c.name)) map.set(c.name, c.value);
+    for (const c of list || []) if (c && c.name) collected.push(c);
   }
-  return Array.from(map, ([k, v]) => `${k}=${v}`).join('; ');
+  return tt.buildCookieHeader(collected, 3800);
 }
 
 /**
@@ -338,7 +340,8 @@ function getDownloader(app) {
       rewrite,
       cookie: (url) => cookieFor(app, url),
       partition: () => downloadPartition(app),
-      refresh: (job, d) => refreshItem(app, job, d)
+      refresh: (job, d) => refreshItem(app, job, d),
+      log: (msg) => app.log(msg)
     });
   }
   return state.downloader;
@@ -629,6 +632,7 @@ async function parse(app, payload) {
   const sources = [];
   const done = downloadedMap(app);
   const todo = list.slice(0, MAX_LINKS);
+  app.log(`[parse] 开始解析 ${todo.length} 个目标 (accountSource=${app.settings.get('accountSource') || 'none'}, proxy=${proxySetting(app) ? 'custom' : 'system'})`);
   try {
     for (let i = 0; i < todo.length; i++) {
       const t = todo[i];
@@ -641,7 +645,10 @@ async function parse(app, payload) {
           errors.push({ input: '', message: `已停止解析，剩下的 ${todo.length - i} 个链接没有解析` });
           break;
         }
-        errors.push({ input: t.input || t.url, message: (err && err.message) || String(err), code: (err && err.code) || '' });
+        const errCode = (err && err.code) || '';
+        const errMsg = (err && err.message) || String(err);
+        app.log(`[parse] 目标解析失败 (${t.type}${errCode ? `/${errCode}` : ''}): ${errMsg}`);
+        errors.push({ input: t.input || t.url, message: errMsg, code: errCode });
         if (err && err.code === 'TT_VERIFY') {
           const rest = todo.length - i - 1;
           if (rest) errors.push({ input: '', message: `TikTok 需要验证，剩下的 ${rest} 个链接没有继续解析` });
@@ -652,6 +659,7 @@ async function parse(app, payload) {
   } finally {
     if (state.parseAbort === ac) state.parseAbort = null;
   }
+  app.log(`[parse] 解析结束：成功 ${sources.length} 个来源，失败 ${errors.length} 条`);
   return { sources, errors };
 }
 
@@ -710,15 +718,25 @@ function startDownloads(app, payload) {
       meta: { key: historyKey(it.id), url, author: (known && (known.author.name || known.author.handle)) || it.author },
       retry: { name: 'download', payload: { items: [it], force: true } }
     }, (job) => limit(app, async () => {
-      let detail = cachedItem(it.id);
-      if (!detail) {
-        job.update({ text: '读取作品信息' });
-        detail = await fetchItem(app, { id: it.id, handle: it.handle, type: it.type, url }, job.signal);
+      try {
+        let detail = cachedItem(it.id);
+        if (!detail) {
+          job.update({ text: '读取作品信息' });
+          detail = await fetchItem(app, { id: it.id, handle: it.handle, type: it.type, url }, job.signal);
+        }
+        const res = await getDownloader(app).runItem(job, detail, prefs(app));
+        app.log(`[download] 完成作品 ${it.id} (${res.quality || type}, ${res.size || 0} bytes)`);
+        return res;
+      } catch (err) {
+        if (!err || err.code !== 'ABORTED') {
+          app.log(`[download] 作品 ${it.id} 任务异常 (${(err && err.code) || 'ERR'}): ${(err && err.message) || err}`);
+        }
+        throw err;
       }
-      return getDownloader(app).runItem(job, detail, prefs(app));
     }));
     started += 1;
   }
+  app.log(`[download] 提交下载：请求 ${items.length} 个，新建 ${started} 个，跳过已下载 ${skipped.length} 个`);
   return { started, skipped };
 }
 
@@ -737,32 +755,141 @@ function showUrl(win, url, ua) {
     .catch(() => {});
 }
 
-/** 用和隐藏窗口同一个会话打开可见的 TikTok 网页：遇到验证码时让用户自己完成 */
+function stopWebTimer() {
+  if (state.webTimer) {
+    clearTimeout(state.webTimer);
+    state.webTimer = null;
+  }
+}
+
+async function setWebToolbarStatus(win, text, tone) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    await win.webContents.executeJavaScript(tt.webToolbarStatusScript(text, tone), false);
+  } catch (e) { /* 页面正在跳转 */ }
+}
+
+/** 从已打开的 TikTok 内置浏览窗口提取当前页全部去重视频/图文链接并复制到剪贴板（#26） */
+async function extractWebLinks(app, payload) {
+  const p = payload || {};
+  const mode = p.mode === 'fill' ? 'fill' : 'copy';
+  const win = state.webWin;
+  if (!win || win.isDestroyed()) {
+    return { open: false, count: 0, links: [], text: '', copied: false, mode };
+  }
+  if (state.webExtracting) {
+    return { open: true, busy: true, count: 0, links: [], text: '', copied: false, mode };
+  }
+  state.webExtracting = true;
+  try {
+    const raw = await win.webContents.executeJavaScript(tt.domLinkCollectorScript(), false);
+    const pageUrl = unrewrite(String((raw && raw.pageUrl) || ''));
+    const pageTitle = String((raw && raw.pageTitle) || '');
+    const hrefs = Array.isArray(raw && raw.hrefs) ? raw.hrefs.map((h) => unrewrite(h)) : [];
+    const extracted = tt.extractPageLinksFromHrefs(hrefs, pageUrl);
+    let copied = false;
+    if (extracted.count > 0 && electron.clipboard && typeof electron.clipboard.writeText === 'function') {
+      try {
+        await electron.clipboard.writeText(extracted.text);
+        copied = true;
+      } catch (e) {
+        app.log(`[web] 写入剪贴板失败：${(e && e.message) || e}`);
+      }
+    }
+    if (extracted.count > 0) {
+      const tip = mode === 'fill'
+        ? `✅ 已复制并填入 ${extracted.count} 条链接`
+        : `✅ 已复制 ${extracted.count} 条链接到剪贴板`;
+      await setWebToolbarStatus(win, tip, 'ok');
+    } else {
+      await setWebToolbarStatus(win, '当前页未找到视频链接，可先下滑加载再点提取', 'warn');
+    }
+    const result = {
+      open: true,
+      mode,
+      count: extracted.count,
+      links: extracted.links,
+      items: extracted.items,
+      text: extracted.text,
+      copied,
+      pageUrl,
+      pageTitle
+    };
+    app.log(`[web] 批量提取本页链接完成 (${mode})：共 ${extracted.count} 条`);
+    app.emit('web-links-extracted', result);
+    if (mode === 'fill' && extracted.count > 0 && app.win && !app.win.isDestroyed()) {
+      try {
+        if (app.win.isMinimized && app.win.isMinimized()) app.win.restore();
+        app.win.show();
+        app.win.focus();
+      } catch (e) { /* ignore */ }
+    }
+    return result;
+  } catch (err) {
+    app.log(`[web] 提取本页视频链接失败：${(err && err.message) || err}`);
+    await setWebToolbarStatus(win, '提取失败，请等页面加载完成后重试', 'warn');
+    throw util.userError(`提取本页视频链接失败：${(err && err.message) || err}`);
+  } finally {
+    state.webExtracting = false;
+  }
+}
+
+/** 用和隐藏窗口同一个会话打开可见的 TikTok 网页：支持搜索/主页/信息流批量提取视频链接，也可完成安全验证 */
 async function openWeb(app, payload) {
   const sess = await pageSession(app);
-  const t = tt.classifyUrl(String((payload && payload.url) || ''));
-  const url = t && t.type !== 'unknown' ? t.url : COOKIE_URL;
+  const rawUrl = String((payload && payload.url) || '').trim();
+  const t = tt.classifyUrl(rawUrl);
+  const url = t && t.type !== 'unknown'
+    ? t.url
+    : (/^https?:\/\/(?:[a-z0-9-]+\.)*tiktok\.com\//i.test(rawUrl) ? rawUrl : COOKIE_URL);
   const win0 = state.webWin;
   if (win0 && !win0.isDestroyed()) {
-    showUrl(win0, url, sess.ua);
+    if (rawUrl) showUrl(win0, url, sess.ua);
     win0.focus();
-    return { opened: true };
+    return { opened: true, reused: true };
   }
   const win = new electron.BrowserWindow({
     width: 1180,
     height: 820,
-    title: 'TikTok 网页（完成验证后关闭此窗口即可）',
+    title: 'TikTok 内置浏览器（支持一键批量提取本页视频链接 · 也可完成验证）',
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
     webPreferences: { partition: sess.partition, contextIsolation: true, nodeIntegration: false }
   });
   state.webWin = win;
+  const wc = win.webContents;
+
+  const tick = async () => {
+    if (!win || win.isDestroyed() || state.webWin !== win) return;
+    let r = null;
+    try {
+      r = await wc.executeJavaScript(tt.webToolbarScript(), false);
+    } catch (e) { /* 页面正在跳转 */ }
+    if (!r || win.isDestroyed() || state.webWin !== win) return;
+    if (r.action && r.action.mode) {
+      await extractWebLinks(app, { mode: r.action.mode }).catch(() => {});
+    }
+  };
+  const loop = async () => {
+    state.webTimer = null;
+    await tick();
+    if (state.webWin === win && !win.isDestroyed()) {
+      state.webTimer = setTimeout(loop, 450);
+    }
+  };
+  for (const ev of ['dom-ready', 'did-navigate-in-page']) {
+    wc.on(ev, () => { tick(); });
+  }
   win.on('closed', () => {
+    stopWebTimer();
     if (state.webWin === win) state.webWin = null;
     app.emit('web-closed', {});
   });
   showUrl(win, url, sess.ua);
-  return { opened: true };
+  stopWebTimer();
+  state.webTimer = setTimeout(loop, 450);
+  app.log('[web] 已打开 TikTok 内置浏览窗口');
+  return { opened: true, reused: false };
 }
 
 // ---------------- 入口 ----------------
@@ -785,6 +912,7 @@ module.exports = createApp({
     }
   },
   setup(app) {
+    app.log(`[startup] TikTok 下载初始化完成 (accountSource=${app.settings.get('accountSource') || 'none'}, proxy=${proxySetting(app) ? 'custom' : 'system'})`);
     // 保存设置时检查代理地址，改了代理或登录态来源就重新设到各个会话上
     app.handle('kit:settings.set', async (patch) => {
       const p = Object.assign({}, patch || {});
@@ -851,8 +979,11 @@ module.exports = createApp({
       return { jobId: job && job.id };
     });
     app.handle('web.open', (p) => openWeb(app, p));
+    app.handle('web.status', () => ({ open: !!(state.webWin && !state.webWin.isDestroyed()) }));
+    app.handle('web.extract', (p) => extractWebLinks(app, p));
   },
   teardown() {
+    stopWebTimer();
     if (state.parseAbort) state.parseAbort.abort();
     if (state.profileAbort) state.profileAbort.abort();
     if (state.recorder) state.recorder.dispose();
